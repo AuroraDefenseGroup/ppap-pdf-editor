@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PPAP PDF Editor
+"""ADG PDF EDITOR
 
 A Windows desktop PDF viewer/editor for building PPAP / FAI ballooned drawings.
 
@@ -18,6 +18,7 @@ into the page content permanently.
 
 import copy
 import csv
+import ctypes
 import json
 import math
 import os
@@ -36,16 +37,20 @@ except Exception as _ex:  # pragma: no cover - depends on the platform
 from PySide6.QtCore import QPointF, QRectF, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import (QAction, QActionGroup, QBrush, QColor, QFont,
                            QFontMetricsF, QIcon, QImage, QKeySequence,
+                           QLinearGradient, QPalette,
                            QPainter, QPainterPath, QPainterPathStroker, QPen,
                            QPixmap, QPolygonF,
                            QTransform)
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6 import QtWidgets as W
 
-APP_NAME = "PPAP PDF Editor"
-APP_VERSION = "1.2"
+APP_NAME = "ADG PDF EDITOR"
+APP_VERSION = "1.3"
+# TAG, EMB_NAME and the QSettings names keep the app's original name on purpose:
+# saved drawings and user preferences depend on them.
 TAG = "PPAP-Editor"              # annotation title used to recognise our markups
 EMB_NAME = "ppap_markups.json"   # embedded file holding the editable markups
+ACCENT = "#ffa62b"
 PAGE_GAP = 16
 MAX_PIXMAP = 9000                # max rendered page dimension in pixels
 UNDO_LIMIT = 60
@@ -263,29 +268,273 @@ def ocr_score(text):
 
 
 def make_app_icon(size=256):
+    """Navy tile, white drawing sheet, amber balloon."""
     pm = QPixmap(size, size)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
-    p.setBrush(QColor("white"))
-    p.setPen(QPen(QColor("#9aa3ad"), size * 0.03))
-    p.drawRoundedRect(QRectF(size * .12, size * .04, size * .66, size * .86), size * .05, size * .05)
-    p.setPen(QPen(QColor("#9aa3ad"), size * 0.025))
-    for i in range(5):
-        y = size * (0.22 + i * 0.1)
-        p.drawLine(QPointF(size * .2, y), QPointF(size * .6, y))
-    p.setPen(QPen(QColor("#d00000"), size * 0.05))
-    p.setBrush(QColor("white"))
-    c = QPointF(size * .64, size * .66)
-    p.drawEllipse(c, size * .28, size * .28)
+    p.scale(size / 256.0, size / 256.0)
+    g = QLinearGradient(0, 0, 0, 256)
+    g.setColorAt(0, QColor("#2b4a6f"))
+    g.setColorAt(1, QColor("#101b2a"))
+    p.setPen(Qt.NoPen)
+    p.setBrush(g)
+    p.drawRoundedRect(QRectF(4, 4, 248, 248), 52, 52)
+    sheet = QPolygonF([QPointF(52, 38), QPointF(134, 38), QPointF(172, 76), QPointF(172, 212), QPointF(52, 212)])
+    p.setBrush(QColor("#f4f7fb"))
+    p.drawPolygon(sheet)
+    p.setBrush(QColor("#b9c7d8"))
+    p.drawPolygon(QPolygonF([QPointF(134, 38), QPointF(172, 76), QPointF(134, 76)]))
     f = QFont("Arial")
-    f.setPixelSize(int(size * .34))
+    f.setPixelSize(38)
     f.setBold(True)
     p.setFont(f)
-    p.setPen(QColor("#d00000"))
-    p.drawText(QRectF(c.x() - size * .28, c.y() - size * .28, size * .56, size * .56), Qt.AlignCenter, "1")
+    p.setPen(QColor("#1d3350"))
+    p.drawText(QRectF(52, 84, 120, 46), Qt.AlignCenter, "ADG")
+    p.setPen(QPen(QColor("#101b2a"), 8))
+    p.setBrush(QColor(ACCENT))
+    p.drawEllipse(QPointF(168, 170), 54, 54)
+    f.setPixelSize(68)
+    p.setFont(f)
+    p.drawText(QRectF(114, 116, 108, 108), Qt.AlignCenter, "1")
     p.end()
     return pm
+
+
+def make_icon(name):
+    """Line icon drawn on a 24 x 24 grid, with a dimmed disabled state."""
+    icon = QIcon()
+    for mode, color, accent in ((QIcon.Normal, "#dfe7f1", ACCENT), (QIcon.Disabled, "#526073", "#526073")):
+        pm = QPixmap(72, 72)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.scale(3, 3)
+        _draw_icon(p, name, QColor(color), QColor(accent))
+        p.end()
+        icon.addPixmap(pm, mode)
+    return icon
+
+
+def _draw_icon(p, name, fg, ac):
+    pen = QPen(fg, 1.7, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    apen = QPen(ac, 1.9, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+
+    def poly(*pts, close=False):
+        q = QPolygonF([QPointF(x, y) for x, y in pts])
+        p.drawPolygon(q) if close else p.drawPolyline(q)
+
+    def line(x1, y1, x2, y2):
+        p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+
+    def letter(ch, rect, px, color):
+        f = QFont("Arial")
+        f.setPixelSize(px)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(color)
+        p.drawText(QRectF(*rect), Qt.AlignCenter, ch)
+
+    def page():
+        poly((6, 3), (14, 3), (18, 7), (18, 21), (6, 21), close=True)
+
+    if name == "open":
+        poly((3, 19), (3, 5), (9, 5), (11, 8), (19, 8), (19, 11))
+        p.setPen(apen)
+        poly((3, 19), (7, 11), (22, 11), (18, 19), close=True)
+    elif name == "save":
+        poly((4, 4), (17, 4), (20, 7), (20, 20), (4, 20), close=True)
+        poly((8, 4), (8, 9), (15, 9), (15, 4))
+        p.setPen(apen)
+        poly((7, 20), (7, 13), (17, 13), (17, 20))
+    elif name == "print":
+        poly((7, 8), (7, 3), (17, 3), (17, 8))
+        poly((7, 17), (3, 17), (3, 8), (21, 8), (21, 17), (17, 17))
+        p.setPen(apen)
+        poly((7, 13), (17, 13), (17, 21), (7, 21), close=True)
+    elif name in ("undo", "redo"):
+        if name == "redo":
+            p.translate(24, 0)
+            p.scale(-1, 1)
+        path = QPainterPath(QPointF(4, 9))
+        path.lineTo(14, 9)
+        path.cubicTo(22, 9, 22, 19, 14, 19)
+        path.lineTo(9, 19)
+        p.drawPath(path)
+        p.setPen(apen)
+        poly((8, 4.5), (3.5, 9), (8, 13.5))
+    elif name in ("zoomin", "zoomout"):
+        p.drawEllipse(QPointF(10, 10), 6.5, 6.5)
+        line(15, 15, 20.5, 20.5)
+        p.setPen(apen)
+        line(7, 10, 13, 10)
+        if name == "zoomin":
+            line(10, 7, 10, 13)
+    elif name == "fitwidth":
+        line(3, 4, 3, 20)
+        line(21, 4, 21, 20)
+        p.setPen(apen)
+        line(6, 12, 18, 12)
+        poly((9, 9), (6, 12), (9, 15))
+        poly((15, 9), (18, 12), (15, 15))
+    elif name == "fitpage":
+        page()
+        p.setPen(apen)
+        poly((10, 10), (12, 8), (14, 10))
+        poly((10, 15), (12, 17), (14, 15))
+        line(12, 8, 12, 17)
+    elif name in ("rotleft", "rotright"):
+        if name == "rotleft":
+            p.translate(24, 0)
+            p.scale(-1, 1)
+        p.drawRect(QRectF(4, 11, 10, 10))
+        p.setPen(apen)
+        path = QPainterPath(QPointF(9, 5))
+        path.cubicTo(16, 3, 20, 8, 19.5, 14)
+        p.drawPath(path)
+        poly((16, 11.5), (19.5, 15), (22.5, 11))
+    elif name == "select":
+        poly((6, 3), (6, 18.5), (10, 14.8), (12.8, 21), (15.4, 19.8), (12.7, 13.8), (18, 13.5), close=True)
+    elif name == "hand":
+        line(12, 3, 12, 21)
+        line(3, 12, 21, 12)
+        poly((9, 6), (12, 3), (15, 6))
+        poly((9, 18), (12, 21), (15, 18))
+        poly((6, 9), (3, 12), (6, 15))
+        poly((18, 9), (21, 12), (18, 15))
+    elif name == "balloon":
+        line(3, 21, 8.5, 15.5)
+        p.setPen(apen)
+        p.drawEllipse(QPointF(13.5, 10), 7.5, 7.5)
+        letter("1", (6, 2.5, 15, 15), 10, fg)
+    elif name == "text":
+        letter("T", (1, 2, 16, 20), 19, fg)
+        p.setPen(apen)
+        line(19, 4, 19, 10)
+        line(16, 7, 22, 7)
+    elif name == "edittext":
+        letter("T", (0, 2, 14, 18), 17, fg)
+        p.setPen(apen)
+        poly((11, 21), (12, 17), (19, 10), (22, 13), (15, 20), close=True)
+    elif name == "remove":
+        letter("T", (0, 2, 16, 18), 17, fg)
+        p.setPen(apen)
+        line(15, 14, 21, 20)
+        line(21, 14, 15, 20)
+    elif name == "whiteout":
+        poly((3, 15), (12, 5), (20, 12), (13, 20), (7.5, 20), close=True)
+        line(13, 20, 21, 20)
+        p.setPen(apen)
+        line(7.5, 10, 15.8, 17)
+    elif name == "rect":
+        p.setPen(apen)
+        p.drawRect(QRectF(3.5, 6, 17, 12))
+    elif name == "arrow":
+        line(4, 20, 19, 5)
+        p.setPen(apen)
+        poly((11.5, 4.5), (19.5, 4.5), (19.5, 12.5))
+    elif name == "line":
+        line(5, 19, 19, 5)
+        p.setPen(Qt.NoPen)
+        p.setBrush(ac)
+        p.drawEllipse(QPointF(5, 19), 2, 2)
+        p.drawEllipse(QPointF(19, 5), 2, 2)
+    elif name == "ocr":
+        poly((3, 8), (3, 3), (8, 3))
+        poly((16, 3), (21, 3), (21, 8))
+        poly((21, 16), (21, 21), (16, 21))
+        poly((8, 21), (3, 21), (3, 16))
+        letter("A", (4, 4, 16, 16), 13, ac)
+
+
+def apply_theme(app):
+    """Dark palette plus a style sheet. Spin boxes, combos and check boxes are left to
+    Fusion (palette only), because style sheets drop their arrows and ticks."""
+    app.setStyle("Fusion")
+    app.setFont(QFont("Segoe UI", 9))
+    pal = QPalette()
+    for role, c in ((QPalette.Window, "#1b2533"), (QPalette.WindowText, "#dfe7f1"),
+                    (QPalette.Base, "#121a25"), (QPalette.AlternateBase, "#172130"),
+                    (QPalette.Text, "#e8eef6"), (QPalette.Button, "#2a384b"),
+                    (QPalette.ButtonText, "#e8eef6"), (QPalette.BrightText, "#ffffff"),
+                    (QPalette.ToolTipBase, "#0f1620"), (QPalette.ToolTipText, "#e8eef6"),
+                    (QPalette.Highlight, ACCENT), (QPalette.HighlightedText, "#14100a"),
+                    (QPalette.PlaceholderText, "#8696aa"), (QPalette.Link, ACCENT)):
+        pal.setColor(role, QColor(c))
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        pal.setColor(QPalette.Disabled, role, QColor("#66758a"))
+    app.setPalette(pal)
+    app.setStyleSheet(THEME_QSS.replace("@accent", ACCENT))
+
+
+def dark_title_bar(win):
+    """Ask Windows for a dark title bar; harmless where unsupported."""
+    try:
+        on = ctypes.c_int(1)
+        for attr in (20, 19):   # 19 on older Windows 10 builds
+            if ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                    ctypes.c_void_p(int(win.winId())), attr, ctypes.byref(on), ctypes.sizeof(on)) == 0:
+                break
+    except Exception:
+        pass
+
+
+THEME_QSS = """
+QMainWindow::separator { background: #0f1620; width: 5px; height: 5px; }
+QMenuBar { background: #121a25; padding: 2px 4px; }
+QMenuBar::item { padding: 5px 10px; border-radius: 4px; background: transparent; }
+QMenuBar::item:selected { background: #2a384b; }
+QMenu { background: #1b2533; border: 1px solid #35465c; padding: 4px; }
+QMenu::item { padding: 6px 28px 6px 24px; border-radius: 4px; }
+QMenu::item:selected { background: @accent; color: #14100a; }
+QMenu::item:disabled { color: #66758a; background: transparent; }
+QMenu::separator { height: 1px; background: #35465c; margin: 4px 8px; }
+QToolBar { background: #1b2533; border: none; padding: 4px; spacing: 3px; }
+QToolBar#file_tb { border-bottom: 1px solid #0f1620; }
+QToolBar#tools_tb { background: #151e2a; border-right: 1px solid #0f1620; padding: 6px 4px; }
+QToolBar::separator:horizontal { width: 1px; background: #35465c; margin: 5px 6px; }
+QToolBar::separator:vertical { height: 1px; background: #35465c; margin: 5px 8px; }
+QToolButton { border: 1px solid transparent; border-radius: 6px; padding: 4px; }
+QToolButton:hover { background: #2a384b; }
+QToolButton:pressed { background: #35465c; }
+QToolButton:checked { background: #3b2f1c; border: 1px solid @accent; color: @accent; }
+QToolBar#tools_tb QToolButton { min-width: 74px; padding: 5px 2px 3px 2px; font-size: 8pt; }
+QLabel#barTitle { color: @accent; font-weight: bold; padding: 0 8px 0 4px; }
+QLabel#barHint { color: #a9b7c8; }
+QDockWidget { font-weight: bold; }
+QDockWidget::title { background: #151e2a; color: #dfe7f1; padding: 8px; border-bottom: 2px solid @accent; }
+QTableWidget { border: 1px solid #35465c; gridline-color: #263447; }
+QHeaderView::section { background: #223044; color: #b9c7d8; border: none;
+                       border-right: 1px solid #1b2533; padding: 6px; font-weight: bold; }
+QPushButton { background: #2a384b; border: 1px solid #40536b; border-radius: 6px; padding: 6px 12px; }
+QPushButton:hover { background: #35465c; border-color: @accent; }
+QPushButton:pressed { background: #1f2b3b; }
+QPushButton:default, QPushButton#primary { background: @accent; color: #14100a; border-color: @accent;
+                                           font-weight: bold; }
+QPushButton:default:hover, QPushButton#primary:hover { background: #ffbe5c; }
+QPushButton:disabled { background: #222e3e; color: #66758a; border-color: #2a384b; }
+QLineEdit, QPlainTextEdit { border: 1px solid #40536b; border-radius: 5px; padding: 4px 6px;
+                            background: #121a25; }
+QLineEdit:focus, QPlainTextEdit:focus { border-color: @accent; }
+QStatusBar { background: #121a25; color: #a9b7c8; }
+QStatusBar::item { border: none; }
+QStatusBar QLabel { color: #a9b7c8; padding: 2px 6px; }
+QGraphicsView { border: none; }
+QToolTip { background: #0f1620; color: #e8eef6; border: 1px solid @accent; padding: 4px; }
+QFrame#welcome { background: #1b2533; border: 1px solid #35465c; border-radius: 16px; }
+QLabel#welcomeTitle { font-size: 22pt; font-weight: bold; color: #ffffff; }
+QLabel#welcomeSub { font-size: 10pt; color: #a9b7c8; }
+QScrollBar:vertical { background: #151e2a; width: 13px; margin: 0; }
+QScrollBar:horizontal { background: #151e2a; height: 13px; margin: 0; }
+QScrollBar::handle { background: #40536b; border-radius: 4px; margin: 2px; }
+QScrollBar::handle:vertical { min-height: 30px; }
+QScrollBar::handle:horizontal { min-width: 30px; }
+QScrollBar::handle:hover { background: #5b728f; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+"""
 
 
 # --------------------------------------------------------------------------
@@ -293,7 +542,7 @@ def make_app_icon(size=256):
 # --------------------------------------------------------------------------
 
 class ColorButton(W.QToolButton):
-    """Colour swatch button. allow_none adds a 'No colour' option."""
+    """Color swatch button. allow_none adds a 'No color' option."""
 
     def __init__(self, color, allow_none=False, tooltip="", parent=None):
         super().__init__(parent)
@@ -304,8 +553,8 @@ class ColorButton(W.QToolButton):
         self.callbacks = []
         if allow_none:
             menu = W.QMenu(self)
-            menu.addAction("Choose colour…", self.choose)
-            menu.addAction("No colour", lambda: self.set_color(None, notify=True))
+            menu.addAction("Choose color…", self.choose)
+            menu.addAction("No color", lambda: self.set_color(None, notify=True))
             self.setMenu(menu)
             self.setPopupMode(W.QToolButton.InstantPopup)
         else:
@@ -323,7 +572,7 @@ class ColorButton(W.QToolButton):
                 cb(color)
 
     def choose(self):
-        c = W.QColorDialog.getColor(QColor(self._color or "#ffffff"), self, "Choose colour")
+        c = W.QColorDialog.getColor(QColor(self._color or "#ffffff"), self, "Choose color")
         if c.isValid():
             self.set_color(c.name(), notify=True)
 
@@ -338,7 +587,7 @@ class ColorButton(W.QToolButton):
             p.drawLine(0, 14, 20, 0)
             p.end()
         p = QPainter(pm)
-        p.setPen(QColor("#555"))
+        p.setPen(QColor("#8696aa"))
         p.drawRect(0, 0, 19, 13)
         p.end()
         self.setIcon(QIcon(pm))
@@ -392,8 +641,8 @@ class MarkupDialog(W.QDialog):
             self.f["leader"].setEnabled(bool(d.get("leader")))
             for label, key in (("Number", "num"), ("Characteristic", "char"), ("Notes", "note"),
                                ("Shape", "shape"), ("Diameter", "dia"), ("Font size", "fs"),
-                               ("Outline colour", "stroke"), ("Fill colour", "fill"),
-                               ("Number colour", "text"), ("Line width", "width"),
+                               ("Outline color", "stroke"), ("Fill color", "fill"),
+                               ("Number color", "text"), ("Line width", "width"),
                                ("Leader end", "end"), ("", "leader")):
                 form.addRow(label, self.f[key])
         elif t == "text":
@@ -403,7 +652,7 @@ class MarkupDialog(W.QDialog):
             self.f["color"] = ColorButton(d["color"])
             self.f["fill"] = ColorButton(d.get("fill"), allow_none=True)
             self.f["border"] = ColorButton(d.get("border"), allow_none=True)
-            for label, key in (("Text", "text"), ("Font size", "fs"), ("Text colour", "color"),
+            for label, key in (("Text", "text"), ("Font size", "fs"), ("Text color", "color"),
                                ("Background", "fill"), ("Border", "border")):
                 form.addRow(label, self.f[key])
         elif t == "rect":
@@ -414,7 +663,7 @@ class MarkupDialog(W.QDialog):
             self.f["opacity"].setRange(5, 100)
             self.f["opacity"].setSuffix(" %")
             self.f["opacity"].setValue(int(round(d.get("opacity", 1) * 100)))
-            for label, key in (("Outline colour", "stroke"), ("Fill colour", "fill"),
+            for label, key in (("Outline color", "stroke"), ("Fill color", "fill"),
                                ("Line width", "width"), ("Opacity", "opacity")):
                 form.addRow(label, self.f[key])
         elif t == "line":
@@ -422,7 +671,7 @@ class MarkupDialog(W.QDialog):
             self.f["width"] = dspin(d["width"], 0.2, 20, 0.2, 1, " pt")
             self.f["arrow"] = W.QCheckBox("Arrow head")
             self.f["arrow"].setChecked(d.get("arrow", False))
-            for label, key in (("Colour", "stroke"), ("Line width", "width"), ("", "arrow")):
+            for label, key in (("Color", "stroke"), ("Line width", "width"), ("", "arrow")):
                 form.addRow(label, self.f[key])
         bb = W.QDialogButtonBox(W.QDialogButtonBox.Ok | W.QDialogButtonBox.Cancel)
         bb.accepted.connect(self.accept)
@@ -488,10 +737,10 @@ class EditTextDialog(W.QDialog):
         form.addRow("Text", self.text)
         form.addRow("Font", style)
         form.addRow("Size", self.size)
-        form.addRow("Colour", self.color)
+        form.addRow("Color", self.color)
         note = W.QLabel("The original text is removed and replaced with a standard PDF font.\n"
                         "Leave the text empty to delete it.")
-        note.setStyleSheet("color: #666;")
+        note.setObjectName("barHint")
         form.addRow(note)
         bb = W.QDialogButtonBox(W.QDialogButtonBox.Ok | W.QDialogButtonBox.Cancel)
         bb.accepted.connect(self.accept)
@@ -849,7 +1098,7 @@ class PdfView(W.QGraphicsView):
         self.setTransformationAnchor(W.QGraphicsView.AnchorUnderMouse)
         self.setResizeAnchor(W.QGraphicsView.AnchorViewCenter)
         self.setViewportUpdateMode(W.QGraphicsView.FullViewportUpdate)
-        self.setBackgroundBrush(QColor("#585d64"))
+        self.setBackgroundBrush(QColor("#0d141d"))
         self.setDragMode(W.QGraphicsView.RubberBandDrag)
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
@@ -879,6 +1128,11 @@ class PdfView(W.QGraphicsView):
             e.accept()
         else:
             super().wheelEvent(e)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if hasattr(self.win, "welcome"):
+            self.win.place_welcome()
 
     def _scene_pt(self, e):
         return self.mapToScene(e.position().toPoint())
@@ -1078,6 +1332,8 @@ class MainWindow(W.QMainWindow):
         self._build_toolbars()
         self._build_dock()
         self._build_status()
+        self._build_welcome()
+        dark_title_bar(self)
         self.set_tool("select")
         self.update_title()
         self.update_enabled()
@@ -1181,9 +1437,10 @@ class MainWindow(W.QMainWindow):
     def _build_toolbars(self):
         tb = self.addToolBar("File")
         tb.setObjectName("file_tb")
-        tb.setIconSize(QSize(20, 20))
-        for a in (self.a_open, self.a_save, self.a_undo, self.a_redo):
-            tb.addAction(a)
+        tb.setIconSize(QSize(22, 22))
+        tb.setMovable(False)
+        for a in (self.a_open, self.a_save, self.a_print, None, self.a_undo, self.a_redo):
+            tb.addSeparator() if a is None else tb.addAction(a)
         tb.addSeparator()
         tb.addAction(self.a_zout)
         self.zoom_label = W.QLabel(" 100% ")
@@ -1216,20 +1473,41 @@ class MainWindow(W.QMainWindow):
         self.find_label = W.QLabel("")
         tb.addWidget(self.find_label)
 
-        self.addToolBarBreak()
-        tt = self.addToolBar("Tools")
+        for a, name in ((self.a_open, "open"), (self.a_save, "save"), (self.a_print, "print"),
+                        (self.a_undo, "undo"), (self.a_redo, "redo"), (self.a_zin, "zoomin"),
+                        (self.a_zout, "zoomout"), (self.a_fitw, "fitwidth"), (self.a_fitp, "fitpage"),
+                        (self.a_rotl, "rotleft"), (self.a_rotr, "rotright")):
+            a.setIcon(make_icon(name))
+            label = a.text().replace("&", "").rstrip("\u2026")
+            key = a.shortcut().toString()
+            a.setToolTip(f"{label} ({key})" if key else label)
+        for key, a in self.tool_actions.items():
+            a.setIcon(make_icon(key))
+
+        tt = W.QToolBar("Tools", self)
         tt.setObjectName("tools_tb")
-        tt.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        tt.setMovable(False)
+        tt.setIconSize(QSize(24, 24))
+        tt.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+        self.addToolBar(Qt.LeftToolBarArea, tt)
+        self.tools_bar = tt
         for key, *_ in self.TOOLS:
             tt.addAction(self.tool_actions[key])
             if key in ("hand", "balloon", "whiteout", "line"):
                 tt.addSeparator()
 
         self.addToolBarBreak()
-        bt = self.addToolBar("Balloon")
-        bt.setObjectName("balloon_tb")
+        ot = self.addToolBar("Tool Options")
+        ot.setObjectName("options_tb")
+        ot.setMovable(False)
+        self.options = W.QStackedWidget()
+        self.options.setSizePolicy(W.QSizePolicy.Expanding, W.QSizePolicy.Preferred)
+        ot.addWidget(self.options)
+
+        bt = W.QToolBar()
         bs = self.balloon_style
-        bt.addWidget(W.QLabel(" Balloon  Next # "))
+        self._bar_title(bt, "BALLOON")
+        bt.addWidget(W.QLabel("Next # "))
         self.next_num = W.QSpinBox()
         self.next_num.setRange(1, 99999)
         self.next_num.setValue(1)
@@ -1248,12 +1526,12 @@ class MainWindow(W.QMainWindow):
         self.b_fs = dspin(bs["fs"], 3, 100, 0.5, 1, " pt")
         self.b_fs.valueChanged.connect(lambda v: self._set_bstyle("fs", v))
         bt.addWidget(self.b_fs)
-        bt.addWidget(W.QLabel("  Colour "))
-        self.b_color = ColorButton(bs["stroke"], tooltip="Balloon outline and number colour")
+        bt.addWidget(W.QLabel("  Color "))
+        self.b_color = ColorButton(bs["stroke"], tooltip="Balloon outline and number color")
         self.b_color.callbacks.append(lambda c: (self._set_bstyle("stroke", c), self._set_bstyle("text", c)))
         bt.addWidget(self.b_color)
         bt.addWidget(W.QLabel(" Fill "))
-        self.b_fill = ColorButton(bs["fill"], allow_none=True, tooltip="Balloon fill colour")
+        self.b_fill = ColorButton(bs["fill"], allow_none=True, tooltip="Balloon fill color")
         self.b_fill.callbacks.append(lambda c: self._set_bstyle("fill", c))
         bt.addWidget(self.b_fill)
         bt.addWidget(W.QLabel("  Line "))
@@ -1273,11 +1551,11 @@ class MainWindow(W.QMainWindow):
         self.b_capture.toggled.connect(lambda v: self.settings.setValue("capture", "true" if v else "false"))
         bt.addWidget(self.b_capture)
 
-        mt = self.addToolBar("Markup")
-        mt.setObjectName("markup_tb")
+        mt = W.QToolBar()
         ms = self.markup_style
-        mt.addWidget(W.QLabel(" Text / Shapes  Colour "))
-        self.m_color = ColorButton(ms["stroke"], tooltip="Text, line and outline colour")
+        self._bar_title(mt, "TEXT / SHAPES")
+        mt.addWidget(W.QLabel("Color "))
+        self.m_color = ColorButton(ms["stroke"], tooltip="Text, line and outline color")
         self.m_color.callbacks.append(lambda c: self._set_mstyle("stroke", c))
         mt.addWidget(self.m_color)
         mt.addWidget(W.QLabel(" Fill "))
@@ -1293,9 +1571,25 @@ class MainWindow(W.QMainWindow):
         self.m_fs.valueChanged.connect(lambda v: self._set_mstyle("fs", v))
         mt.addWidget(self.m_fs)
 
+        ht = W.QToolBar()
+        self.hint_title = self._bar_title(ht, "")
+        self.hint_text = W.QLabel("")
+        self.hint_text.setObjectName("barHint")
+        ht.addWidget(self.hint_text)
+        self.option_bars = {"balloon": bt, "markup": mt, "hint": ht}
+        for w in (bt, mt, ht):
+            self.options.addWidget(w)
+
         self.view_menu.addSeparator()
-        for t in (tb, tt, bt, mt):
+        for t in (tb, tt, ot):
             self.view_menu.addAction(t.toggleViewAction())
+
+    @staticmethod
+    def _bar_title(bar, text):
+        label = W.QLabel(text)
+        label.setObjectName("barTitle")
+        bar.addWidget(label)
+        return label
 
     def _set_bstyle(self, key, value):
         self.balloon_style[key] = value
@@ -1310,10 +1604,12 @@ class MainWindow(W.QMainWindow):
         dock.setObjectName("balloon_dock")
         w = W.QWidget()
         lay = W.QVBoxLayout(w)
-        lay.setContentsMargins(4, 4, 4, 4)
+        lay.setContentsMargins(8, 8, 8, 8)
         self.table = W.QTableWidget(0, 4)
         self.table.setHorizontalHeaderLabels(["#", "Page", "Characteristic", "Notes"])
         self.table.verticalHeader().setVisible(False)
+        self.table.setAlternatingRowColors(True)
+        self.table.setShowGrid(False)
         self.table.setSelectionBehavior(W.QAbstractItemView.SelectRows)
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(0, W.QHeaderView.ResizeToContents)
@@ -1339,8 +1635,39 @@ class MainWindow(W.QMainWindow):
         self.view_menu.addSeparator()
         self.view_menu.addAction(dock.toggleViewAction())
 
+    def _build_welcome(self):
+        """Start panel shown over the empty canvas."""
+        self.welcome = W.QFrame(self.view.viewport())
+        self.welcome.setObjectName("welcome")
+        lay = W.QVBoxLayout(self.welcome)
+        lay.setContentsMargins(56, 40, 56, 40)
+        lay.setSpacing(12)
+        logo = W.QLabel()
+        logo.setPixmap(make_app_icon(256).scaled(112, 112, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        title = W.QLabel(APP_NAME)
+        title.setObjectName("welcomeTitle")
+        sub = W.QLabel("Read, edit and balloon PDF drawings.\nOpen a file or drop one anywhere in this area.")
+        sub.setObjectName("welcomeSub")
+        for w in (logo, title, sub):
+            w.setAlignment(Qt.AlignCenter)
+            lay.addWidget(w)
+        b = W.QPushButton("Open a PDF\u2026")
+        b.setObjectName("primary")
+        b.setCursor(Qt.PointingHandCursor)
+        b.clicked.connect(lambda: self.open_file())
+        lay.addSpacing(8)
+        lay.addWidget(b, 0, Qt.AlignCenter)
+        self.place_welcome()
+
+    def place_welcome(self):
+        self.welcome.adjustSize()
+        vp = self.view.viewport().rect()
+        self.welcome.move(max(0, (vp.width() - self.welcome.width()) // 2),
+                          max(0, (vp.height() - self.welcome.height()) // 2))
+
     def _build_status(self):
         sb = self.statusBar()
+        sb.setSizeGripEnabled(False)
         self.pos_label = W.QLabel("")
         sb.addPermanentWidget(self.pos_label)
         self.tool_label = W.QLabel("")
@@ -1354,6 +1681,7 @@ class MainWindow(W.QMainWindow):
 
     def update_enabled(self):
         has = self.doc is not None
+        self.welcome.setVisible(not has)
         for a in (self.a_save, self.a_save_as, self.a_flat, self.a_print, self.a_close, self.a_csv,
                   self.a_zin, self.a_zout, self.a_fitw, self.a_fitp, self.a_actual, self.a_selall,
                   self.a_rotl, self.a_rotr,
@@ -1370,6 +1698,11 @@ class MainWindow(W.QMainWindow):
         tip = next(t[3] for t in self.TOOLS if t[0] == key)
         self.tool_label.setText(tip)
         self.update_cursor()
+        bar = {"select": "balloon", "balloon": "balloon", "text": "markup", "rect": "markup",
+               "arrow": "markup", "line": "markup"}.get(key, "hint")
+        self.hint_title.setText(self.tool_actions[key].text().upper())
+        self.hint_text.setText(tip)
+        self.options.setCurrentWidget(self.option_bars[bar])
         if key != "select":
             self.scene.clearSelection()
 
@@ -1483,7 +1816,7 @@ class MainWindow(W.QMainWindow):
             payload = json.dumps({"app": APP_NAME, "version": 1,
                                   "markups": self.markup_snapshot()}).encode("utf-8")
             out.embfile_add(EMB_NAME, payload, filename=EMB_NAME,
-                            desc="PPAP PDF Editor markups (keeps balloons editable)")
+                            desc="ADG PDF EDITOR markups (keeps balloons editable)")
         return out
 
     def _write(self, path, flatten):
@@ -1548,6 +1881,12 @@ class MainWindow(W.QMainWindow):
         if r == W.QMessageBox.Save:
             return self.save()
         return r == W.QMessageBox.Discard
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        # icons only when the window is too short for the labelled tool rail
+        self.tools_bar.setToolButtonStyle(Qt.ToolButtonTextUnderIcon if self.height() >= 860
+                                          else Qt.ToolButtonIconOnly)
 
     def closeEvent(self, e):
         if self.maybe_save():
@@ -2397,7 +2736,7 @@ def main():
     app = W.QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("ADG Engineering")
-    app.setStyle("Fusion")
+    apply_theme(app)
     win = MainWindow()
     win.show()
     args = [a for a in sys.argv[1:] if not a.startswith("-")]

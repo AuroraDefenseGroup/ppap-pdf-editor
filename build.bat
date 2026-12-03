@@ -1,5 +1,5 @@
 @echo off
-rem Builds dist\PPAP PDF Editor\PPAP PDF Editor.exe
+rem Builds dist\ADG PDF EDITOR\ADG PDF EDITOR.exe
 cd /d "%~dp0"
 if not exist .venv (
     py -3.13 -m venv .venv
@@ -7,7 +7,7 @@ if not exist .venv (
 )
 .venv\Scripts\python -m pip install -q -r requirements.txt
 .venv\Scripts\python make_icon.py
-.venv\Scripts\pyinstaller --noconfirm --windowed --name "PPAP PDF Editor" --icon icon.ico ^
+.venv\Scripts\pyinstaller --noconfirm --windowed --name "ADG PDF EDITOR" --icon icon.ico ^
     --exclude-module tkinter --exclude-module numpy --exclude-module pymupdf.layout ^
     --exclude-module pymupdf_layout --exclude-module pymupdf4llm --exclude-module onnxruntime ^
     --exclude-module networkx --exclude-module tabulate ^
