@@ -7,6 +7,7 @@ You can also drag a PDF onto the window, or right-click a PDF, choose "Open with
 
 ## Features
 - **Reading:** continuous scroll, Ctrl+wheel zoom, Fit Width / Fit Page, page jump, Find (Ctrl+F), Print.
+- **Rotate Left / Right (Ctrl+Shift+L / R):** turns all pages 90°. Markups follow, and balloon numbers and text boxes stay upright. Undoable, and kept when you save.
 - **Balloons (B):** click to drop a numbered balloon, or press on a dimension and drag out to get a leader line. Shapes are circle, square, triangle and diamond (e.g. for key/critical characteristics). Numbers count up automatically and you can set colour, fill, size, font and leader end (dot/arrow/none).
   - *Capture nearby text* copies the dimension under the leader into the balloon's Characteristic.
   - The Balloon List panel lets you edit Characteristic and Notes, renumber 1…n, and export a CSV for the dimensional results sheet.

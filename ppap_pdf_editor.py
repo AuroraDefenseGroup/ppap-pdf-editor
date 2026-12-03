@@ -43,7 +43,7 @@ from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6 import QtWidgets as W
 
 APP_NAME = "PPAP PDF Editor"
-APP_VERSION = "1.0"
+APP_VERSION = "1.2"
 TAG = "PPAP-Editor"              # annotation title used to recognise our markups
 EMB_NAME = "ppap_markups.json"   # embedded file holding the editable markups
 PAGE_GAP = 16
@@ -171,6 +171,33 @@ def text_box_size(d):
     h = len(lines) * fm.lineSpacing() * k
     pad = 2.0
     return w + 2 * pad, h + 2 * pad
+
+
+def rotate_markup(d, w, h, angle):
+    """Copy of a markup after its displayed page (w x h) turns +90 or -90 degrees.
+    Balloon numbers and text boxes stay upright."""
+    d = copy.deepcopy(d)
+
+    def turn(x, y):
+        return (h - y, x) if angle == 90 else (y, w - x)
+
+    t = d["type"]
+    if t == "balloon":
+        d["x"], d["y"] = turn(d["x"], d["y"])
+        if d.get("leader"):
+            d["leader"] = list(turn(*d["leader"]))
+    elif t == "line":
+        d["x1"], d["y1"] = turn(d["x1"], d["y1"])
+        d["x2"], d["y2"] = turn(d["x2"], d["y2"])
+    else:
+        cx, cy = turn(d["x"] + d["w"] / 2, d["y"] + d["h"] / 2)
+        if t == "rect":
+            d["w"], d["h"] = d["h"], d["w"]
+        d["x"], d["y"] = cx - d["w"] / 2, cy - d["h"] / 2
+        if t == "text":   # an upright box near the edge must not end up off the page
+            d["x"] = max(0.0, min(d["x"], h - d["w"]))
+            d["y"] = max(0.0, min(d["y"], w - d["h"]))
+    return d
 
 
 _ocr_engine = None
@@ -1107,6 +1134,10 @@ class MainWindow(W.QMainWindow):
         self.a_fitw = self._act("Fit &Width", self.fit_width, "Ctrl+2")
         self.a_fitp = self._act("Fit &Page", self.fit_page, "Ctrl+1")
         self.a_actual = self._act("&Actual Size", lambda: self.set_zoom(96 / 72), "Ctrl+0")
+        self.a_rotl = self._act("Rotate &Left", lambda: self.rotate_document(-90), "Ctrl+Shift+L",
+                                "Rotate all pages 90\u00b0 counter-clockwise (kept when you save)")
+        self.a_rotr = self._act("Rotate &Right", lambda: self.rotate_document(90), "Ctrl+Shift+R",
+                                "Rotate all pages 90\u00b0 clockwise (kept when you save)")
         self.a_find = self._act("&Find…", self.focus_find, QKeySequence.Find)
 
         self.tool_group = QActionGroup(self)
@@ -1130,7 +1161,8 @@ class MainWindow(W.QMainWindow):
                   self.a_renumber, self.a_restyle, None, self.a_find):
             m.addSeparator() if a is None else m.addAction(a)
         m = mb.addMenu("&View")
-        for a in (self.a_zin, self.a_zout, self.a_actual, self.a_fitw, self.a_fitp):
+        for a in (self.a_zin, self.a_zout, self.a_actual, self.a_fitw, self.a_fitp,
+                  self.a_rotl, self.a_rotr):
             m.addAction(a)
         self.view_menu = m
         m = mb.addMenu("&Tools")
@@ -1161,6 +1193,9 @@ class MainWindow(W.QMainWindow):
         tb.addAction(self.a_zin)
         tb.addAction(self.a_fitw)
         tb.addAction(self.a_fitp)
+        tb.addSeparator()
+        tb.addAction(self.a_rotl)
+        tb.addAction(self.a_rotr)
         tb.addSeparator()
         tb.addWidget(W.QLabel(" Page "))
         self.page_spin = W.QSpinBox()
@@ -1321,6 +1356,7 @@ class MainWindow(W.QMainWindow):
         has = self.doc is not None
         for a in (self.a_save, self.a_save_as, self.a_flat, self.a_print, self.a_close, self.a_csv,
                   self.a_zin, self.a_zout, self.a_fitw, self.a_fitp, self.a_actual, self.a_selall,
+                  self.a_rotl, self.a_rotr,
                   self.a_renumber, self.a_restyle):
             a.setEnabled(has)
         self.a_undo.setEnabled(bool(self.undo_stack))
@@ -1655,6 +1691,31 @@ class MainWindow(W.QMainWindow):
         self.page_spin.blockSignals(False)
         self.page_total.setText(f" of {len(self.pages)} ")
 
+    def relayout_pages(self):
+        """Rebuild the page items after page sizes change. Drops all markup items;
+        the caller must restore_markups() afterwards."""
+        current = self.current_page()
+        self.view._clear_hover()
+        self.build_pages()
+        self.goto_page(current)
+
+    def rotate_document(self, angle):
+        """Rotate every page by +90 / -90 degrees, carrying the markups along."""
+        if self.doc is None or self.view._drag is not None:
+            return
+        self.begin_content_change()
+        sizes = [(pi.w, pi.h) for pi in self.pages]
+        markups = [rotate_markup(d, *sizes[d["page"]], angle) for d in self.markup_snapshot()]
+        for page in self.doc:
+            page.set_rotation((page.rotation + angle) % 360)
+        self.text_cache.clear()
+        self.clear_find()
+        self.relayout_pages()
+        self.restore_markups(markups)
+        current = self.current_page()
+        self.fit_width()
+        self.goto_page(current)
+
     def render_scale(self):
         return self.zoom * self.view.devicePixelRatioF()
 
@@ -1828,10 +1889,13 @@ class MainWindow(W.QMainWindow):
             self.doc.close()
             self.doc = pymupdf.open("pdf", doc_bytes)
             self.text_cache.clear()
+            self.clear_find()
+            if any((pi.w, pi.h) != (pg.rect.width, pg.rect.height)
+                   for pi, pg in zip(self.pages, self.doc)):
+                self.relayout_pages()
             for pi in self.pages:
                 pi.pix_scale = 0.0
                 pi.update()
-            self.clear_find()
         self.restore_markups(markups)
         self.mark_dirty()
 
@@ -2294,7 +2358,8 @@ class MainWindow(W.QMainWindow):
         W.QMessageBox.information(self, "Quick Guide", """\
 <b>Reading</b><br>
 Ctrl + mouse wheel zooms. Middle mouse button or the Pan tool scrolls.
-Ctrl+F finds text.<br><br>
+Ctrl+F finds text. Rotate Left / Rotate Right (Ctrl+Shift+L / R) turns all
+pages; the rotation is kept when you save.<br><br>
 <b>Balloons (PPAP / FAI)</b><br>
 Choose the Balloon tool (B). Click to drop a balloon, or press on the
 dimension and drag out to place the balloon with a leader line. Numbers
